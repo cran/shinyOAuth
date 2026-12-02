@@ -162,11 +162,17 @@
 #'   requests (named character vector), applied only to token exchange and
 #'   refresh. Configure `oauth_client(endpoint_auth = ...)` for headers needed
 #'   by PAR, introspection, or revocation.
-#' @param endpoint_auth_metadata Named list of independent `introspection` and
-#'   `revocation` authentication metadata. Each entry has `methods` and
+#' @param endpoint_auth_metadata Named list of endpoint authentication metadata.
+#'   The `introspection` and `revocation` entries can contain `methods` and
 #'   `signing_algs` character vectors (or `NULL` for omitted metadata).
 #'   Discovery retains these fields and applies the RFC 8414 Basic-auth default
 #'   for omitted revocation methods. Omitted introspection methods have no default.
+#'   Discovery can set `require_signing_algs = TRUE` for `token`, `introspection`,
+#'   or `revocation` when an advertised JWT authentication method requires a
+#'   missing algorithm list. The check runs when a client uses that method.
+#'   For `token`, the list comes from `token_endpoint_auth_signing_alg_values_supported`.
+#' @param discovery_problems Named character vector of configuration problems
+#'   recorded by discovery for features that need additional validation.
 #'
 #' @param jwks_uri Optional URL of the provider's public signing keys (JWKS).
 #'   Normally these are located through OIDC discovery. Set this for manual
@@ -329,7 +335,8 @@
 #'   "fragment")` when omitted per OIDC Discovery/RFC 8414. Generic providers
 #'   may leave this empty when capabilities are not known. Provider metadata may
 #'   include response modes that shinyOAuth does not implement. Requesting an
-#'   unsupported mode raises an error.
+#'   unsupported mode raises an error. Advertised values retain their exact
+#'   case and whitespace; caller `response_mode` options are normalized separately.
 #' @param jarm_signing_alg_values_supported Optional vector of JWS
 #'   algorithms that the provider advertises for signed JWT Secured
 #'   Authorization Responses (JARM).
@@ -599,6 +606,10 @@ OAuthProvider <- S7::new_class(
     mtls_client_certificate_bound_access_tokens = S7::new_property(
       S7::class_logical,
       default = FALSE
+    ),
+    discovery_problems = S7::new_property(
+      S7::class_character | NULL,
+      default = character()
     )
   ),
   validator = function(self) oauth_provider_validate(self)
@@ -669,7 +680,8 @@ OAuthProvider <- api_preserve_constructor(
   append = c(
     "token_target_mode",
     "token_response_scope_format",
-    "userinfo_id_selector_policy_id"
+    "userinfo_id_selector_policy_id",
+    "discovery_problems"
   )
 )
 
@@ -919,9 +931,9 @@ oauth_provider <- function(
   if (is.null(response_modes_supported)) {
     response_modes_supported <- character()
   }
-  response_modes_supported <- tolower(trimws(as.character(
+  response_modes_supported <- as.character(
     unlist(response_modes_supported, use.names = FALSE)
-  )))
+  )
   if (is.null(jarm_signing_alg_values_supported)) {
     jarm_signing_alg_values_supported <- character()
   }
@@ -1214,6 +1226,15 @@ oauth_provider_validate <- function(self) {
   if (!is.null(endpoint_problem)) {
     return(endpoint_problem)
   }
+  problems <- provider_discovery_problems(self)
+  if (
+    length(problems) &&
+      (is.null(names(problems)) || anyDuplicated(names(problems)) ||
+        anyNA(c(names(problems), problems)) ||
+        !all(nzchar(c(names(problems), problems))))
+  ) {
+    return("OAuthProvider: discovery_problems must contain named, non-empty messages with unique names")
+  }
   # Reuse for all properties (required vs optional mirrors your S7 defs)
   fields <- list(
     auth_url = list(val = self@auth_url, required = TRUE),
@@ -1383,7 +1404,7 @@ oauth_provider_validate <- function(self) {
   if (
     length(self@response_modes_supported) > 0 &&
       any(
-        !nzchar(self@response_modes_supported) |
+        !nzchar(trimws(self@response_modes_supported)) |
           is.na(self@response_modes_supported)
       )
   ) {
@@ -1395,7 +1416,7 @@ oauth_provider_validate <- function(self) {
     !is.null(response_mode_info[["mode"]]) &&
       length(self@response_modes_supported) > 0 &&
       !response_mode_info[["mode"]] %in%
-        tolower(trimws(self@response_modes_supported))
+        self@response_modes_supported
   ) {
     return(paste0(
       "OAuthProvider: extra_auth_params$response_mode = ",
@@ -2298,8 +2319,7 @@ provider_fingerprint <- function(provider) {
       FALSE
     )),
     response_modes_supported = state_policy_string_set(
-      provider_prop("response_modes_supported", character()),
-      transform = tolower
+      provider_prop("response_modes_supported", character())
     ),
     jarm_signing_alg_values_supported = state_policy_string_set(
       provider_prop("jarm_signing_alg_values_supported", character()),
@@ -2330,5 +2350,22 @@ provider_fingerprint <- function(provider) {
   if (!identical(target_mode, "none")) {
     components[["token_target_mode"]] <- target_mode
   }
+  problems <- provider_discovery_problems(provider)
+  if (length(problems)) {
+    components[["discovery_problems"]] <- as.list(problems)
+  }
   state_policy_digest(components)
+}
+
+provider_discovery_problems <- function(provider) {
+  if ("discovery_problems" %in% S7::prop_names(provider)) {
+    provider@discovery_problems
+  } else {
+    character()
+  }
+}
+
+provider_discovery_problem <- function(provider, field) {
+  problems <- provider_discovery_problems(provider)
+  if (field %in% names(problems)) problems[[field]] else NULL
 }

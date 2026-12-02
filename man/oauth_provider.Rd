@@ -185,7 +185,8 @@ auto-enable callback issuer enforcement when the caller leaves
 providers use the discovery metadata value, defaulting to \code{c("query", "fragment")} when omitted per OIDC Discovery/RFC 8414. Generic providers
 may leave this empty when capabilities are not known. Provider metadata may
 include response modes that shinyOAuth does not implement. Requesting an
-unsupported mode raises an error.}
+unsupported mode raises an error. Advertised values retain their exact
+case and whitespace; caller \code{response_mode} options are normalized separately.}
 
 \item{mtls_endpoint_aliases}{Optional named list of RFC 8705 mTLS endpoint
 aliases. Names should follow the metadata keys such as \code{token_endpoint},
@@ -418,11 +419,15 @@ providers that emit duplicate identical top-level \code{iss} claims. When
 before duplicate-member rejection. Conflicting duplicates and nested
 duplicate \code{iss} members are rejected. Defaults to \code{FALSE}.}
 
-\item{endpoint_auth_metadata}{Named list of independent \code{introspection} and
-\code{revocation} authentication metadata. Each entry has \code{methods} and
+\item{endpoint_auth_metadata}{Named list of endpoint authentication metadata.
+The \code{introspection} and \code{revocation} entries can contain \code{methods} and
 \code{signing_algs} character vectors (or \code{NULL} for omitted metadata).
 Discovery retains these fields and applies the RFC 8414 Basic-auth default
-for omitted revocation methods. Omitted introspection methods have no default.}
+for omitted revocation methods. Omitted introspection methods have no default.
+Discovery can set \code{require_signing_algs = TRUE} for \code{token}, \code{introspection},
+or \code{revocation} when an advertised JWT authentication method requires a
+missing algorithm list. The check runs when a client uses that method.
+For \code{token}, the list comes from \code{token_endpoint_auth_signing_alg_values_supported}.}
 
 \item{...}{Deprecated renamed arguments accepted temporarily for backward
 compatibility.}

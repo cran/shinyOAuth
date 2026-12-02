@@ -1,3 +1,39 @@
+# shinyOAuth 0.9.0
+
+* OAuth and OpenID Connect discovery now match advertised token endpoint
+authentication and PKCE methods case-sensitively. Advertised response modes
+require exact case and spacing, including in `oauth_provider()`'s
+`response_modes_supported`. Use protocol spellings such as
+`client_secret_basic`, `S256`, and `form_post`.
+
+* When the Shiny callback handler rejects a request, `oauth_ui()`,
+`oauth_form_post_ui()`, and `oauth_connections_ui()` redirect the browser to a
+single-use error URL before showing the error. This clears sensitive callback
+data such as authorization codes from the address bar. The callback query
+parameter `shinyOAuth_callback_error` is now reserved for these redirects.
+
+* Fixed an OpenID Connect token refresh failure after restoring a saved
+authorization with `offline_access` consent.
+
+* Provider discovery accepts more incomplete or conflicting metadata for
+optional features. The required settings are checked when the app uses the
+feature:
+
+  - Providers such as Okta can advertise JWT client authentication without
+    listing signing algorithms and still be discovered by apps using HTTP Basic
+    or client secrets in the request body.
+  - Conflicting metadata for signed or encrypted authorization responses
+    (JARM) is reported when the client selects the affected feature. With the
+    standard OpenID Connect discovery profile, incompatible ID token signing
+    algorithms are reported when the client is configured to validate ID tokens.
+  - Discovery can proceed if an unused mutual TLS (mTLS) endpoint falls outside
+    the app's allowed hosts. Any endpoint the app uses must pass its host policy.
+  - `smart_discover()` accepts SMART on FHIR providers with incomplete metadata
+    for OpenID Connect identity or private-key authentication. `smart_client()`
+    checks the required metadata when you select either feature.
+  - Values in vendor-specific signing and encryption fields no longer have to
+    follow the conventions of standard metadata fields.
+
 # shinyOAuth 0.8.0
 
 * Fixed encrypted-state decryption errors with openssl 2.6.0, which now
