@@ -42,25 +42,25 @@ library(shinyOAuth)
 #     reauth_after_seconds = 60 * 60 # One-hour maximum login age
 #   )
 #   # Alternatively: auth <- oauth_connections_server("auth", manager)
-#   # and select auth$connection(connection_id), or auth$connection() when unique.
+#   # and select auth[["connection"]](connection_id), or auth[["connection"]]() when unique.
 # 
 #   contacts <- shiny::reactive({
-#     connection <- shiny::req(auth$connection())
-#     token <- connection$access_token("contacts.read", target = "contacts")
-#     existing_contacts_sdk(access_token = token)$list_contacts()
+#     connection <- shiny::req(auth[["connection"]]())
+#     token <- connection[["access_token"]]("contacts.read", target = "contacts")
+#     existing_contacts_sdk(access_token = token)[["list_contacts"]]()
 #   })
 # 
-#   output$can_edit_calendar <- shiny::renderText({
-#     connection <- shiny::req(auth$connection())
-#     connection$has_scopes("calendar.write", target = "calendar")
+#   output[["can_edit_calendar"]] <- shiny::renderText({
+#     connection <- shiny::req(auth[["connection"]]())
+#     connection[["has_scopes"]]("calendar.write", target = "calendar")
 #   })
 # 
-#   shiny::observeEvent(input$save_event, {
-#     connection <- shiny::req(auth$connection())
-#     connection$request(
+#   shiny::observeEvent(input[["save_event"]], {
+#     connection <- shiny::req(auth[["connection"]]())
+#     connection[["request"]](
 #       "calendar_api", "events", method = "POST",
 #       required_scopes = "calendar.write", target = "calendar", refresh = TRUE,
-#       configure = function(req) httr2::req_body_json(req, list(title = input$title))
+#       configure = function(req) httr2::req_body_json(req, list(title = input[["title"]]))
 #     )
 #   })
 # }

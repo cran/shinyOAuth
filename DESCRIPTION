@@ -1,7 +1,7 @@
 Package: shinyOAuth
 Title: OIDC Authentication and OAuth Authorization for 'shiny'
         Applications
-Version: 0.9.0
+Version: 0.9.1
 Authors@R: 
     person("Luka", "Koning", email = "koningluka@gmail.com", role = c("aut", "cre", "cph"))
 Description: Provides a simple, configurable framework for 'OpenID Connect'
@@ -17,7 +17,7 @@ License: MIT + file LICENSE
 Encoding: UTF-8
 Imports: S7 (>= 0.2.0), R6 (>= 2.0), rlang (>= 1.0.0), shiny (>=
         1.7.0), jsonlite (>= 1.6), openssl (>= 2.6.0), httr2 (>=
-        1.1.0), curl, urltools (>= 1.7.3), cachem (>= 1.1.0), callr (>=
+        1.2.0), curl, urltools (>= 1.7.3), cachem (>= 1.1.0), callr (>=
         3.7.6), jose (>= 1.2.0), lifecycle (>= 1.0.0), cli (>= 3.0.0),
         htmltools (>= 0.5.0), otel (>= 0.2.0)
 Suggests: bslib, ggplot2, purrr, dplyr, testthat (>= 3.2.2), DT, knitr,
@@ -26,14 +26,15 @@ Suggests: bslib, ggplot2, purrr, dplyr, testthat (>= 3.2.2), DT, knitr,
         sodium, shinytest2, xml2, otelsdk
 Depends: R (>= 4.1.0)
 Config/testthat/edition: 3
+Config/testthat/parallel: true
 VignetteBuilder: knitr
 URL: https://github.com/lukakoning/shinyOAuth,
         https://lukakoning.github.io/shinyOAuth/
 BugReports: https://github.com/lukakoning/shinyOAuth/issues
 Config/roxygen2/version: 8.1.1
 NeedsCompilation: no
-Packaged: 2026-12-02 21:40:43 UTC; dhrko
+Packaged: 2026-12-14 18:47:44 UTC; dhrko
 Author: Luka Koning [aut, cre, cph]
 Maintainer: Luka Koning <koningluka@gmail.com>
 Repository: CRAN
-Date/Publication: 2026-12-02 22:10:02 UTC
+Date/Publication: 2026-12-14 19:20:02 UTC

@@ -150,7 +150,10 @@ OAuthConnection <- R6::R6Class(
       }
       private[[".id"]] <- id
       private[[".client"]] <- client
-      private[[".fingerprint"]] <- connection_client_fingerprint(client)
+      private[[".fingerprint"]] <- connection_client_fingerprint(
+        client,
+        full_validation = TRUE
+      )
       private[[".resolve"]] <- resolve
       private[[".refresh"]] <- refresh
       private[[".acquire"]] <- acquire
@@ -490,7 +493,11 @@ OAuthConnection <- R6::R6Class(
       connection_manager_flag(refresh, "refresh")
       target <- token_target_name(private[[".client"]], target)
       token_target_check_destination(private[[".client"]], target, resource_id)
-      record <- token_target_select(private[["record"]](), target)
+      record <- if (refresh) {
+        private[["integration_record"]](target)
+      } else {
+        token_target_select(private[["record"]](), target)
+      }
       url <- connection_request_url(record[["client"]], resource_id, path)
       if (refresh) {
         required_scopes <- connection_scope_arguments(required_scopes)

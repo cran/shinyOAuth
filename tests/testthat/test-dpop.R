@@ -43,10 +43,7 @@ decode_dpop_payload <- function(proof) {
 }
 
 dpop_test_prepared_proof <- function(req) {
-  # Unit transport mocks inspect the prepared proof directly. req_dry_run starts
-  # a local echo server and has returned missing headers in full-suite runs.
-  # Real wire behavior is covered separately by webfakes and conformance tests.
-  proof <- req[["headers"]][["DPoP"]]
+  proof <- test_request_headers(req)[["dpop"]]
   expect_type(proof, "character")
   expect_length(proof, 1L)
   proof
@@ -100,7 +97,7 @@ test_that("prepare_call can combine DPoP dpop_jkt with form_post response_mode",
   )
 })
 
-test_that("resource_req builds DPoP authorization and proof headers", {
+test_that("resource_req builds redacted DPoP authorization and proof headers", {
   prov <- make_test_provider(use_pkce = TRUE, use_nonce = FALSE)
   cli <- make_dpop_test_client(prov, dpop_require_access_token = FALSE)
   tok <- OAuthToken(
@@ -115,15 +112,18 @@ test_that("resource_req builds DPoP authorization and proof headers", {
     client = cli
   )
 
-  dry <- httr2::req_dry_run(req, quiet = TRUE, redact_headers = FALSE)
+  headers <- test_request_headers(req)
   expect_identical(
-    dry[["headers"]][["authorization"]],
+    headers[["authorization"]],
     "DPoP access-token"
   )
-  expect_true(nzchar(dry[["headers"]][["dpop"]]))
+  expect_true(nzchar(headers[["dpop"]]))
+  printed <- capture.output(print(req))
+  expect_false(any(grepl(tok@access_token, printed, fixed = TRUE)))
+  expect_false(any(grepl(headers[["dpop"]], printed, fixed = TRUE)))
 
   payload <- decode_dpop_payload(
-    dry[["headers"]][["dpop"]]
+    headers[["dpop"]]
   )
   expect_identical(payload[["htm"]], "GET")
   expect_identical(payload[["htu"]], "https://resource.example.com/api")
@@ -135,7 +135,7 @@ test_that("DPoP iat remains valid after the 32-bit integer boundary", {
   prov <- make_test_provider(use_pkce = TRUE, use_nonce = FALSE)
   cli <- make_dpop_test_client(prov)
 
-  proof <- testthat::with_mocked_bindings(
+  proof <- with_mocked_bindings(
     Sys.time = function() fixed_now,
     .package = "base",
     shinyOAuth:::build_dpop_proof(cli, "GET", "https://example.com/resource")
@@ -234,12 +234,12 @@ test_that("resource_req keeps raw JWT access tokens on Bearer by default", {
     client = cli
   )
 
-  dry <- httr2::req_dry_run(req, quiet = TRUE, redact_headers = FALSE)
+  headers <- test_request_headers(req)
   expect_identical(
-    dry[["headers"]][["authorization"]],
+    headers[["authorization"]],
     paste("Bearer", raw_token)
   )
-  expect_null(dry[["headers"]][["dpop"]])
+  expect_null(headers[["dpop"]])
 })
 
 test_that("resource_req infers DPoP from explicit OAuthToken cnf.jkt", {
@@ -261,12 +261,12 @@ test_that("resource_req infers DPoP from explicit OAuthToken cnf.jkt", {
     client = cli
   )
 
-  dry <- httr2::req_dry_run(req, quiet = TRUE, redact_headers = FALSE)
+  headers <- test_request_headers(req)
   expect_identical(
-    dry[["headers"]][["authorization"]],
+    headers[["authorization"]],
     paste("DPoP", tok@access_token)
   )
-  expect_true(nzchar(dry[["headers"]][["dpop"]]))
+  expect_true(nzchar(headers[["dpop"]]))
 })
 
 test_that("resource_req rejects Bearer overrides for DPoP OAuthTokens", {
@@ -434,20 +434,20 @@ test_that("resource_req ignores custom Authorization and DPoP headers", {
     fixed = TRUE
   )
 
-  dry <- httr2::req_dry_run(req, quiet = TRUE, redact_headers = FALSE)
+  headers <- test_request_headers(req)
   expect_identical(
-    dry[["headers"]][["authorization"]],
+    headers[["authorization"]],
     "DPoP access-token"
   )
-  expect_true(nzchar(dry[["headers"]][["dpop"]]))
+  expect_true(nzchar(headers[["dpop"]]))
   expect_false(identical(
-    dry[["headers"]][["dpop"]],
+    headers[["dpop"]],
     "attacker-proof"
   ))
-  expect_identical(dry[["headers"]][["x-test"]], "ok")
+  expect_identical(headers[["x-test"]], "ok")
 
   payload <- decode_dpop_payload(
-    dry[["headers"]][["dpop"]]
+    headers[["dpop"]]
   )
   expect_identical(
     payload[["ath"]],
@@ -478,9 +478,9 @@ test_that("resource_req signs DPoP proof with method and target URI", {
   expect_match(req[["url"]], "from=url", fixed = TRUE)
   expect_match(req[["url"]], "a=1", fixed = TRUE)
 
-  dry <- httr2::req_dry_run(req, quiet = TRUE, redact_headers = FALSE)
+  headers <- test_request_headers(req)
   payload <- decode_dpop_payload(
-    dry[["headers"]][["dpop"]]
+    headers[["dpop"]]
   )
 
   expect_identical(payload[["htm"]], "PATCH")
@@ -524,7 +524,7 @@ test_that("DPoP proofs and nonce caches preserve escaped path identity", {
     req <- resource_req(token, url, client = client)
     expect_identical(req[["url"]], url)
     expect_identical(
-      decode_dpop_payload(req[["headers"]][["DPoP"]])[["htu"]],
+      decode_dpop_payload(dpop_test_prepared_proof(req))[["htu"]],
       url
     )
     expect_false(identical(
@@ -798,13 +798,63 @@ test_that("DPoP nonce challenges require the RFC status and error shape", {
     400,
     body = '{"error":"use_dpop_nonce"}'
   )))
-  expect_true(shinyOAuth:::resp_is_dpop_nonce_challenge(response(
-    401,
-    authenticate = paste0(
-      'Bearer realm="example", ',
-      'DPoP realm="a,b", error="use_dpop_nonce"'
-    )
+  expect_true(shinyOAuth:::resp_is_dpop_nonce_challenge(
+    response(
+      401,
+      authenticate = paste0(
+        'Bearer realm="example", ',
+        'DPoP realm="a,b", error="use_dpop_nonce"'
+      )
+    ),
+    "resource"
+  ))
+  expect_false(resp_is_dpop_nonce_challenge(response(
+    400,
+    body = '{"error":["use_dpop_nonce"]}'
   )))
+  expect_false(resp_is_dpop_nonce_challenge(response(
+    400,
+    body = '{"error":"use_dpop_nonce","error":"invalid_request"}'
+  )))
+  for (other in c('Bearer realm="a,b"', 'DPoP error="invalid_token"')) {
+    fields <- list(
+      "www-authenticate" = other,
+      "WWW-Authenticate" = 'DPoP error="use_dpop_nonce"'
+    )
+    for (lines in list(fields, rev(fields))) {
+      split <- httr2::response(
+        status = 401L,
+        headers = c(lines, list("dpop-nonce" = "nonce-1"))
+      )
+      expect_identical(
+        resp_is_dpop_nonce_challenge(split, "resource"),
+        startsWith(other, "Bearer")
+      )
+    }
+  }
+  missing_nonce <- httr2::response(
+    url = "https://example.com/resource",
+    status = 401L,
+    headers = list("www-authenticate" = 'DPoP error="use_dpop_nonce"')
+  )
+  expect_false(resp_is_dpop_nonce_challenge(missing_nonce, "resource"))
+  expect_false(resp_is_dpop_nonce_challenge(response(
+    401,
+    authenticate = 'DPoP error="use_dpop_nonce"'
+  )))
+  for (challenge in c(
+    'DPoP error="use_dpop_nonce", realm="unfinished',
+    'DPoP error="other", error="use_dpop_nonce"',
+    'DPoP error="other", DPoP error="use_dpop_nonce"'
+  )) {
+    expect_false(resp_is_dpop_nonce_challenge(
+      response(
+        401,
+        authenticate = challenge
+      ),
+      "resource"
+    ))
+  }
 
   for (status in c(200, 500)) {
     expect_false(shinyOAuth:::resp_is_dpop_nonce_challenge(response(
@@ -813,14 +863,20 @@ test_that("DPoP nonce challenges require the RFC status and error shape", {
       authenticate = 'DPoP error="use_dpop_nonce"'
     )))
   }
-  expect_false(shinyOAuth:::resp_is_dpop_nonce_challenge(response(
-    401,
-    authenticate = 'Bearer error="use_dpop_nonce", DPoP algs="ES256"'
-  )))
-  expect_false(shinyOAuth:::resp_is_dpop_nonce_challenge(response(
-    401,
-    authenticate = 'DPoP error_description="use_dpop_nonce"'
-  )))
+  expect_false(shinyOAuth:::resp_is_dpop_nonce_challenge(
+    response(
+      401,
+      authenticate = 'Bearer error="use_dpop_nonce", DPoP algs="ES256"'
+    ),
+    "resource"
+  ))
+  expect_false(shinyOAuth:::resp_is_dpop_nonce_challenge(
+    response(
+      401,
+      authenticate = 'DPoP error_description="use_dpop_nonce"'
+    ),
+    "resource"
+  ))
   expect_false(shinyOAuth:::resp_is_dpop_nonce_challenge(response(
     400,
     body = '{"error":"server_error"}',
@@ -843,7 +899,7 @@ test_that("oauth_client rejects incompatible explicit DPoP signing algs", {
 
   key_ec <- try(openssl::ec_keygen(curve = "P-256"), silent = TRUE)
   if (inherits(key_ec, "try-error")) {
-    testthat::skip("EC key generation not supported on this platform")
+    skip("EC key generation not supported on this platform")
   }
 
   expect_error(
@@ -860,7 +916,7 @@ test_that("oauth_client rejects incompatible explicit DPoP signing algs", {
 
   key_ed <- try(openssl::ed25519_keygen(), silent = TRUE)
   if (inherits(key_ed, "try-error")) {
-    testthat::skip("Ed25519 key generation not supported on this platform")
+    skip("Ed25519 key generation not supported on this platform")
   }
 
   expect_identical(
@@ -894,7 +950,7 @@ test_that("oauth_client enforces provider-advertised DPoP signing algs", {
 
   key_ec <- try(openssl::ec_keygen(curve = "P-256"), silent = TRUE)
   if (inherits(key_ec, "try-error")) {
-    testthat::skip("EC key generation not supported on this platform")
+    skip("EC key generation not supported on this platform")
   }
 
   cli <- make_dpop_test_client(
@@ -903,14 +959,14 @@ test_that("oauth_client enforces provider-advertised DPoP signing algs", {
     dpop_signing_alg = "ES256"
   )
 
-  testthat::expect_true(S7::S7_inherits(cli, shinyOAuth::OAuthClient))
+  expect_true(S7::S7_inherits(cli, shinyOAuth::OAuthClient))
 })
 
 test_that("build_dpop_proof rejects incompatible resolved algs", {
   prov <- make_test_provider(use_pkce = TRUE, use_nonce = FALSE)
   cli <- make_dpop_test_client(prov)
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     resolve_dpop_alg = function(client) {
       "EdDSA"
     },
@@ -1276,7 +1332,7 @@ test_that("strict opaque DPoP login and refresh require binding from introspecti
   )
   calls <- 0L
   outcome <- "matching"
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     swap_code_for_token_set = function(...) token_set,
     req_with_dpop_retry = function(...) response,
     introspect_token = function(...) {
@@ -1370,7 +1426,7 @@ test_that("swap_code_for_token_set retries DPoP nonce challenges once", {
   )
   cli <- make_dpop_test_client(prov)
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_retry = function(req, idempotent = TRUE) {
       state[["count"]] <- state[["count"]] + 1L
       payload <- decode_dpop_payload(dpop_test_prepared_proof(req))
@@ -1489,7 +1545,7 @@ test_that("swap_code_for_token_set rebuilds JWT client assertions on DPoP nonce 
     dpop_private_key = openssl::rsa_keygen()
   )
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_perform = function(req, ...) {
       state[["count"]] <- state[["count"]] + 1L
       body_text <- request_body_text(req)
@@ -1574,7 +1630,7 @@ test_that("req_with_dpop_retry retries nonce challenges for non-idempotent reque
     httr2::req_method("POST") |>
     httr2::req_body_form(grant_type = "authorization_code")
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_retry = function(req, idempotent = TRUE) {
       state[["count"]] <- state[["count"]] + 1L
       payload <- decode_dpop_payload(dpop_test_prepared_proof(req))
@@ -1655,7 +1711,7 @@ test_that("req_with_dpop_retry preserves the caller idempotency setting", {
     state[["idempotent"]] <- logical()
     state[["nonces"]] <- character()
 
-    testthat::local_mocked_bindings(
+    local_mocked_bindings(
       req_add_dpop_proof = function(
         req,
         client,
@@ -1695,7 +1751,12 @@ test_that("req_with_dpop_retry preserves the caller idempotency setting", {
       .package = "shinyOAuth"
     )
 
-    shinyOAuth:::req_with_dpop_retry(req, cli, idempotent = idempotent)
+    shinyOAuth:::req_with_dpop_retry(
+      req,
+      cli,
+      access_token = "resource-token",
+      idempotent = idempotent
+    )
 
     list(
       idempotent = state[["idempotent"]],
@@ -1744,7 +1805,7 @@ test_that("req_with_dpop_retry regenerates DPoP proofs for transient retries", {
     shinyOAuth.retry_backoff_cap = 0.01
   ))
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_perform = function(request, ...) {
       proof <- dpop_test_prepared_proof(request)
       payload <- decode_dpop_payload(proof)
@@ -1769,7 +1830,7 @@ test_that("req_with_dpop_retry regenerates DPoP proofs for transient retries", {
     },
     .package = "httr2"
   )
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     Sys.sleep = function(time) invisible(NULL),
     .package = "base"
   )
@@ -1822,7 +1883,7 @@ test_that("req_with_dpop_retry preserves existing prepare-attempt hooks", {
     shinyOAuth.retry_backoff_cap = 0.01
   ))
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_perform = function(request, ...) {
       payload <- decode_dpop_payload(dpop_test_prepared_proof(request))
       state[["markers"]] <- c(
@@ -1854,7 +1915,7 @@ test_that("req_with_dpop_retry preserves existing prepare-attempt hooks", {
     },
     .package = "httr2"
   )
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     Sys.sleep = function(time) invisible(NULL),
     .package = "base"
   )
@@ -1896,7 +1957,7 @@ test_that("req_with_dpop_retry reuses a nonce learned from a successful response
   state <- new.env(parent = emptyenv())
   state[["proof_nonces"]] <- character()
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_retry = function(req, idempotent = TRUE) {
       payload <- decode_dpop_payload(dpop_test_prepared_proof(req))
       state[["proof_nonces"]] <- c(
@@ -1950,7 +2011,7 @@ test_that("req_with_dpop_retry isolates same-origin resource endpoints", {
   state <- new.env(parent = emptyenv())
   state[["seen"]] <- list()
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_retry = function(req, idempotent = TRUE) {
       proof <- dpop_test_prepared_proof(req)
       payload <- decode_dpop_payload(proof)
@@ -2032,7 +2093,7 @@ test_that("req_with_dpop_retry keeps token and resource nonces separate on the s
   state <- new.env(parent = emptyenv())
   state[["seen"]] <- list()
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_retry = function(req, idempotent = TRUE) {
       payload <- decode_dpop_payload(dpop_test_prepared_proof(req))
       state[["seen"]][[length(state[["seen"]]) + 1L]] <<- list(
@@ -2070,7 +2131,7 @@ test_that("req_with_dpop_retry keeps token and resource nonces separate on the s
 })
 
 test_that("handle_callback enforces strict DPoP token_type after exchange", {
-  testthat::skip_if_not_installed("webfakes")
+  skip_if_not_installed("webfakes")
 
   app <- webfakes::new_app()
   app[["post"]]("/token", function(req, res) {
@@ -2131,7 +2192,7 @@ test_that("handle_callback enforces strict DPoP token_type after exchange", {
 })
 
 test_that("refresh_token sends DPoP proof and preserves DPoP token_type", {
-  testthat::skip_if_not_installed("webfakes")
+  skip_if_not_installed("webfakes")
 
   app <- webfakes::new_app()
   app[["post"]]("/token", function(req, res) {
@@ -2227,7 +2288,7 @@ test_that("refresh_token retries DPoP nonce challenges once", {
     userinfo = list()
   )
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_retry = function(req, idempotent = TRUE) {
       state[["count"]] <- state[["count"]] + 1L
       payload <- decode_dpop_payload(dpop_test_prepared_proof(req))
@@ -2297,7 +2358,7 @@ test_that("refresh_token reuses a nonce learned from a successful token exchange
   state <- new.env(parent = emptyenv())
   state[["request_nonces"]] <- character()
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_retry = function(req, idempotent = TRUE) {
       payload <- decode_dpop_payload(dpop_test_prepared_proof(req))
       state[["request_nonces"]] <- c(
@@ -2350,7 +2411,7 @@ test_that("refresh_token reuses a nonce learned from a successful token exchange
 })
 
 test_that("revoke_token and introspect_token skip DPoP proofs while get_userinfo still sends one", {
-  testthat::skip_if_not_installed("webfakes")
+  skip_if_not_installed("webfakes")
 
   app <- webfakes::new_app()
   app[["post"]]("/revoke", function(req, res) {
@@ -2433,7 +2494,7 @@ test_that("revoke_token and introspect_token skip DPoP proofs while get_userinfo
 })
 
 test_that("get_userinfo retries a resource DPoP nonce challenge", {
-  testthat::skip_if_not_installed("webfakes")
+  skip_if_not_installed("webfakes")
 
   state <- new.env(parent = emptyenv())
   state[["count"]] <- 0L
@@ -2520,7 +2581,7 @@ test_that("get_userinfo retries a DPoP nonce challenge for raw JWT tokens with e
     )
   ))
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_retry = function(req, ...) {
       state[["count"]] <<- state[["count"]] + 1L
       payload <- decode_dpop_payload(dpop_test_prepared_proof(req))
@@ -2581,7 +2642,7 @@ test_that("get_userinfo keeps DPoP resource requests idempotent", {
   seen[["idempotent"]] <- NA
   seen[["access_token"]] <- NA_character_
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_dpop_retry = function(
       req,
       client,
@@ -2634,7 +2695,7 @@ test_that("get_userinfo lets an explicit override repair missing OAuthToken toke
   seen <- new.env(parent = emptyenv())
   seen[["helper"]] <- NA_character_
 
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_with_dpop_retry = function(
       req,
       client,
@@ -2680,7 +2741,7 @@ test_that("transient DPoP response nonces update every retry and the cache", {
     retry_backoff_delay = function(...) 0,
     req_perform_bounded = function(req) {
       expect_null(req[["shinyOAuth_response_observer"]])
-      claims <- parse_jwt_payload(req[["headers"]][["DPoP"]])
+      claims <- parse_jwt_payload(dpop_test_prepared_proof(req))
       nonces[length(nonces) + 1L] <<- list(claims[["nonce"]])
       attempt <- length(nonces)
       httr2::response(
@@ -2709,4 +2770,73 @@ test_that("transient DPoP response nonces update every retry and the cache", {
     "fresh-2"
   )
   expect_null(dpop_nonce_cache_get(client, url, request_kind = "token"))
+})
+
+test_that("duplicate DPoP nonce fields never update the cache or repeat a POST", {
+  client <- make_dpop_test_client(make_test_provider())
+  url <- "https://example.com/resource"
+  local_mocked_bindings(req_perform_bounded = function(req) {
+    calls <<- calls + 1L
+    httr2::response(
+      url,
+      status_code = 401L,
+      headers = list(
+        "www-authenticate" = 'DPoP error="use_dpop_nonce"',
+        "DPoP-Nonce" = "value",
+        "dpop-nonce" = other
+      )
+    )
+  })
+  for (other in c("value", "different")) {
+    calls <- 0L
+    perform_resource_req(
+      "example",
+      url,
+      method = "POST",
+      client = client,
+      token_type = "DPoP"
+    )
+    expect_identical(calls, 1L)
+    expect_null(dpop_nonce_cache_get(client, url, "resource"))
+  }
+  expect_identical(
+    resp_get_dpop_nonce(httr2::response(
+      url = url,
+      status_code = 200L,
+      headers = list("DPoP-Nonce" = "one,two")
+    )),
+    "one,two"
+  )
+})
+
+test_that("a token endpoint nonce error never replays a resource POST", {
+  client <- make_test_client()
+  client@dpop_private_key <- openssl::ec_keygen()
+  local_mocked_bindings(req_with_retry = function(req, ...) {
+    count <<- count + 1L
+    httr2::response(
+      req[["url"]],
+      status = 400L,
+      headers = list(
+        "content-type" = "application/json",
+        "dpop-nonce" = "next"
+      ),
+      body = charToRaw(reply)
+    )
+  })
+  for (reply in c(
+    '{"error":"use_dpop_nonce"}',
+    '{"error":["use_dpop_nonce"]}'
+  )) {
+    count <- 0L
+    perform_resource_req(
+      "example",
+      "https://example.com/resource",
+      method = "POST",
+      client = client,
+      token_type = "DPoP",
+      idempotent = FALSE
+    )
+    expect_identical(count, 1L)
+  }
 })

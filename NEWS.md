@@ -1,3 +1,47 @@
+# shinyOAuth 0.9.1
+
+* Compatibility with current and upcoming httr2 releases:
+
+  - To support changes in how httr2 stores redacted headers, shinyOAuth
+    now uses `httr2::req_get_headers()` and requires `httr2 >= 1.2.0`.
+    Re-create the request if a header secret is no longer available.
+  - Printed requests now hide access tokens and DPoP proofs.
+  - shinyOAuth rejects `httr2::obfuscated()` headers if the installed httr2
+    version would send the encoded text unchanged.
+  - Form-encoded token responses and SMART on FHIR `launch` parameters now
+    preserve literal quotes across supported httr2 versions.
+
+* Two fixes prevent Shiny apps from sending the same API write twice:
+
+  - Refreshing a token during `connection$request(refresh = TRUE)` no longer
+    reruns the Shiny observer that made the request.
+  - For API calls, shinyOAuth now retries a DPoP nonce challenge only on
+    HTTP 401. An HTTP 400 can no longer trigger a second POST. shinyOAuth
+    checks all `WWW-Authenticate` headers for the challenge. Duplicate
+    `DPoP-Nonce` headers neither trigger a retry nor replace the saved nonce.
+
+* When users need to sign in again:
+
+  - With `reauth_after_seconds`, OpenID Connect still requires a fresh login
+    after a denied sign-in or a failed refresh at the deadline.
+  - A malformed replacement refresh token now requires a new sign-in for
+    managed connections because the old token may no longer work. If the
+    provider omits the replacement, shinyOAuth keeps the old token.
+
+* Printed clients, tokens and detailed OpenTelemetry traces now hide SMART
+  scope filters because they can contain patient identifiers.
+
+* Listing saved connections is faster in multi-user apps because the memory
+  store skips other users' records. Sign-in and refresh reuse client checks
+  within each operation while still checking redirect hosts and TLS files.
+
+* `oauth_provider_oidc()` now joins the base URL and endpoint paths with one
+  slash to avoid sending requests to the wrong host or tenant. `base_url`
+  can no longer contain a query or fragment.
+
+* `check_oauth21()` and the advanced security guide now refer to RFC 10070
+  for JWT client authentication.
+
 # shinyOAuth 0.9.0
 
 * OAuth and OpenID Connect discovery now match advertised token endpoint

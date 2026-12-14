@@ -82,10 +82,10 @@ test_that("JSON and unrelated form fields retain ordinary header authentication"
       type = "application/json"
     )
   )
-  testthat::local_mocked_bindings(
+  local_mocked_bindings(
     req_perform = function(req, ...) {
-      dry <- httr2::req_dry_run(req, quiet = TRUE, redact_headers = FALSE)
-      expect_identical(dry[["headers"]][["authorization"]], "Bearer managed")
+      headers <- test_request_headers(req)
+      expect_identical(headers[["authorization"]], "Bearer managed")
       httr2::response(status = 200, body = charToRaw("ok"))
     },
     .package = "httr2"

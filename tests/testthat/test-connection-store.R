@@ -50,6 +50,26 @@ test_that("connection stores isolate owners and reserve transaction identity", {
   expect_error(f[["create"]](expires_at = 1101), "store lifetime")
 })
 
+test_that("listing an owner only checks deadlines for that owner's records", {
+  ticks <- 0L
+  store <- connection_store_memory_impl(100, 10, 10L, function() {
+    ticks <<- ticks + 1L
+    1000
+  })
+  owner <- strrep("a", 32)
+  add <- function(owner, id) {
+    store[["create"]](owner, id, id, "client", "fingerprint", "sealed", 1100)
+  }
+  add(owner, strrep("b", 32))
+  ticks <- 0L
+  expected <- store[["list"]](owner)
+  own_ticks <- ticks
+  add(strrep("c", 32), strrep("d", 32))
+  ticks <- 0L
+  expect_identical(store[["list"]](owner), expected)
+  expect_identical(ticks, own_ticks)
+})
+
 test_that("refresh claims coordinate sessions and commit only the winning operation", {
   f <- store_test_fixture()
   original <- f[["create"]]()
@@ -245,14 +265,16 @@ test_that("expiry, deduplication and capacity do not resurrect or evict credenti
 })
 
 test_that("memory stores reject a different worker process", {
+  expected_path <- local_shinyoauth_install()
   f <- store_test_fixture()
   result <- callr::r(
     function(store, owner, id) {
-      tryCatch(store[["read"]](owner, id), error = function(e) {
-        conditionMessage(e)
-      })
+      path <- getNamespaceInfo(loadNamespace("shinyOAuth"), "path")
+      message <- tryCatch(store[["read"]](owner, id), error = conditionMessage)
+      list(path = path, message = message)
     },
     args = list(store = f[["store"]], owner = f[["owner"]], id = f[["id"]])
   )
-  expect_match(result, "another R process")
+  assert_shinyoauth_worker_path(result[["path"]], expected_path)
+  expect_match(result[["message"]], "another R process")
 })

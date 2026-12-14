@@ -1438,9 +1438,7 @@ test_that("request validation precedes token acquisition and runs configure once
           sent <- requests[[1L]]
           expect_identical(sent[["method"]], "POST")
           expect_identical(
-            httr2::req_dry_run(sent, quiet = TRUE, redact_headers = FALSE)[[
-              "headers"
-            ]][["authorization"]],
+            test_request_authorization(sent),
             "Bearer fresh-access"
           )
           expect_identical(
@@ -1904,9 +1902,7 @@ test_that("retiring a child access alias removes only that target", {
 test_that("target acquisition crosses a real async worker with its declared policy", {
   skip_if_not_installed("webfakes")
   skip_if_not_installed("mirai")
-  mirai::daemons(1)
-  withr::defer(mirai::daemons(0))
-  assert_shinyoauth_available_in_daemon()
+  local_daemons(1)
   app <- webfakes::new_app()
   app[["use"]](webfakes::mw_urlencoded())
   app[["post"]]("/token", function(req, res) {
@@ -2487,4 +2483,42 @@ test_that("interleaved target consumers await current ownership without another 
       )
     }
   }
+})
+
+test_that("an event-bound write runs once on first target acquisition", {
+  calls <- 0L
+  local_mocked_bindings(
+    refresh_token_dispatch = function(client, token, target_request, ...) {
+      target_test_token(target_request[["scopes"]], "contacts", "rotated")
+    },
+    perform_resource_req = function(...) {
+      calls <<- calls + 1L
+      httr2::response()
+    }
+  )
+  shiny::testServer(
+    oauth_module_server,
+    args = list(
+      id = "auth",
+      client = target_test_client(),
+      auto_redirect = FALSE
+    ),
+    {
+      .accept_login_token(target_test_token(), NULL)
+      current <- values[["connection"]]()
+      shiny::observeEvent(input[["save"]], {
+        current[["request"]](
+          "contacts_api",
+          "contact",
+          method = "POST",
+          target = "contacts",
+          refresh = TRUE
+        )
+      })
+      session[["setInputs"]](save = 1L)
+      session[["flushReact"]]()
+      expect_identical(calls, 1L)
+      expect_true(current[["has_scopes"]]("contacts.read", target = "contacts"))
+    }
+  )
 })

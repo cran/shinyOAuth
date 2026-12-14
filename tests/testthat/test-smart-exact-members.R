@@ -85,10 +85,7 @@ test_that("SMART extension URLs never become credential destinations", {
     as.character(requests[[1L]][["body"]][["data"]][["token"]]),
     "example-refresh"
   )
-  authorization <- requests[[1L]][["headers"]][["Authorization"]]
-  if (typeof(authorization) == "weakref") {
-    authorization <- rlang::wref_value(authorization)
-  }
+  authorization <- test_request_authorization(requests[[1L]])
   expect_identical(
     authorization,
     paste0(
@@ -521,4 +518,6 @@ test_that("SMART context and launch parameters do not accept similarly named ext
   )) {
     expect_error(smart_launch_query(query), "exact scalar parameters")
   }
+  fields <- smart_launch_query('?iss=https://ehr.example/fhir/R4&launch="test"')
+  expect_identical(fields[["launch"]], '"test"')
 })
